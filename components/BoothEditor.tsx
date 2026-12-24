@@ -14,6 +14,10 @@ export default function BoothEditor(){
  const [explode,setExplode]=useState(false);
  const [message,setMessage]=useState("Drag untuk orbit · Scroll untuk zoom · Klik objek untuk memilih");
  const [newName,setNewName]=useState("Panel baru");
+ const [reference,setReference]=useState<File|null>(null);
+ const [preview,setPreview]=useState("");
+ const [busy,setBusy]=useState(false);
+ const fileInput=useRef<HTMLInputElement>(null);
  const selected=useMemo(()=>items.find(x=>x.id===selectedId),[items,selectedId]);
 
  useEffect(()=>{
@@ -57,12 +61,44 @@ export default function BoothEditor(){
  const remove=()=>{const e=engine.current,p=e?.parts.find(x=>x.id===selectedId);if(!e||!p)return;e.gizmo.detach();e.scene.remove(p.mesh);p.mesh.geometry.dispose();(p.mesh.material as THREE.Material).dispose();e.parts=e.parts.filter(x=>x.id!==selectedId);setSelectedId("");refresh();setMessage("Komponen dihapus")};
  const toggleExplode=()=>{const e=engine.current;if(!e)return;const next=!explode;e.parts.forEach((p,i)=>{if(next){const v=p.base.clone();if(v.length()<.2)v.set(i%2?1:-1,.4,i%3?1:-1);p.mesh.position.copy(p.base).add(v.normalize().multiplyScalar(.8+i*.12))}else p.mesh.position.copy(p.base)});setExplode(next);setMessage(next?"Explode View aktif":"Komponen dirakit kembali")};
  const reset=()=>{const e=engine.current;if(!e)return;e.camera.position.set(8,6.5,9);e.orbit.target.set(0,1.3,0);e.orbit.update()};
+ const chooseReference=(file?:File)=>{if(!file)return;if(!file.type.startsWith("image/")){setMessage("Pilih file gambar JPG, PNG, atau WEBP.");return;}if(file.size>10*1024*1024){setMessage("Ukuran gambar maksimal 10 MB.");return;}setReference(file);setPreview(URL.createObjectURL(file));setMessage("Referensi siap. Klik GENERATE 3D untuk menganalisis gambar.")};
+ const generateFromReference=async()=>{
+  if(!reference){setMessage("Upload gambar referensi terlebih dahulu.");return;}
+  setBusy(true);setMessage("AI sedang membaca gambar dan menyusun komponen 3D...");
+  try{
+   const form=new FormData();form.append("image",reference);
+   const response=await fetch("/api/booth-analyze",{method:"POST",body:form});
+   const result=await response.json();
+   if(!response.ok)throw new Error(result.error||"Analisis gambar gagal.");
+   if(!Array.isArray(result.components)||!result.components.length)throw new Error("AI tidak mengembalikan daftar komponen.");
+   const e=engine.current;if(!e)throw new Error("Viewport 3D belum siap.");
+   e.gizmo.detach();
+   for(const p of [...e.parts]){e.scene.remove(p.mesh);p.mesh.geometry.dispose();(p.mesh.material as THREE.Material).dispose();}
+   e.parts.splice(0,e.parts.length);
+   result.components.slice(0,30).forEach((c:any,i:number)=>{
+    const dims=Array.isArray(c.size)?c.size:[2,1,.15];
+    const w=Math.max(.05,Math.min(12,Number(dims[0])||2));const h=Math.max(.05,Math.min(8,Number(dims[1])||1));const d=Math.max(.05,Math.min(8,Number(dims[2])||.15));
+    const pos=Array.isArray(c.position)?c.position:[0,h/2,0];
+    const x=Math.max(-8,Math.min(8,Number(pos[0])||0));const y=Math.max(0,Math.min(8,Number(pos[1])||h/2));const z=Math.max(-8,Math.min(8,Number(pos[2])||0));
+    const color=typeof c.color==="string"&&/^#[0-9a-fA-F]{6}$/.test(c.color)?c.color:"#cbd5e1";
+    const id="ai-"+i+"-"+Date.now();const name=String(c.name||`Komponen ${i+1}`).slice(0,70);
+    const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshStandardMaterial({color,roughness:.58,metalness:.08}));mesh.name=name;mesh.userData.partId=id;mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;e.scene.add(mesh);e.parts.push({id,name,mesh,base:mesh.position.clone()});
+   });
+   setSelectedId(e.parts[0]?.id||"");setExplode(false);refresh();setMessage(`Berhasil membuat ${e.parts.length} komponen dari referensi. Ukuran dan sisi tersembunyi masih perkiraan.`);
+  }catch(err:any){setMessage(err?.message||"Terjadi kesalahan saat membuat model.");}
+  finally{setBusy(false)}
+ };
  return <main className="studio">
   <header className="topbar"><div className="brand">B3</div><div><b>Booth3D AI Studio</b><small>EXHIBITION DESIGN WORKSPACE</small></div><span className="tag">INTERACTIVE EDITOR</span><button onClick={reset}>Reset View</button></header>
   <div className="layout">
    <aside className="side"><label>PROJECT</label><h2>Untitled Booth</h2><p>Ruang kerja desain pameran 3D.</p>
     <section className="card"><h3>COMPONENTS <em>{items.length}</em></h3>{items.map(x=><div className={"part "+(x.id===selectedId?"active":"")} key={x.id}><button onClick={()=>setSelectedId(x.id)}>● {x.name}</button><button className="eye" onClick={()=>visible(x.id)}>{x.visible?"◉":"○"}</button></div>)}<div className="add"><input value={newName} onChange={e=>setNewName(e.target.value)}/><button onClick={addPart}>+ Tambah</button></div></section>
-    <section className="card"><h3>AI DESIGN</h3><p>Analisis gambar dan konversi AI akan dihubungkan melalui server aman.</p><button className="generate" onClick={()=>setMessage("Generate 3D belum aktif. Integrasi AI image-to-geometry adalah tahap berikutnya.")}>GENERATE 3D ↗</button><small>AI belum aktif — belum ada API yang dipasang.</small></section>
+    <section className="card ai-card"><h3>AI DESIGN</h3><p>Upload gambar booth sebagai referensi. AI akan membaca susunan booth dan membangun komponen 3D perkiraan.</p>
+      <input ref={fileInput} className="file-hidden" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>chooseReference(e.target.files?.[0])}/>
+      <button className="upload" onClick={()=>fileInput.current?.click()}>＋ Upload Referensi</button>
+      {preview&&<div className="reference-preview"><img src={preview} alt="Preview referensi booth"/><div><b>{reference?.name}</b><small>Gambar referensi terpilih</small><button onClick={()=>{setReference(null);setPreview("");if(fileInput.current)fileInput.current.value=""}}>Hapus gambar</button></div></div>}
+      <button className="generate" disabled={busy||!reference} onClick={generateFromReference}>{busy?"MENGANALISIS...":"GENERATE 3D ↗"}</button>
+      <small>AI berjalan melalui server. Perlu GEMINI_API_KEY di Vercel.</small></section>
    </aside>
    <section className="center"><div className="toolbar"><div><label>3D VIEWPORT</label><small>Drag: orbit · Scroll: zoom · Klik: pilih objek</small></div><div className="tools"><button className={mode==="translate"?"on":""} onClick={()=>setMode("translate")}>↔ Move</button><button className={mode==="rotate"?"on":""} onClick={()=>setMode("rotate")}>⟳ Rotate</button><button className={mode==="scale"?"on":""} onClick={()=>setMode("scale")}>⤢ Scale</button></div></div>
     <div className="viewport" ref={mount}/><div className="status">{message}</div><div className="actions"><button onClick={toggleExplode}>{explode?"Assemble":"✣ Explode View"}</button><button onClick={reset}>⌖ Reset Camera</button><button disabled={!selectedId} onClick={remove}>⌫ Hapus komponen</button></div>

@@ -1,0 +1,14 @@
+UPDATE UPLOAD REFERENSI + GENERATE 3D
+
+Unggah dan replace file berikut pada repository GitHub dengan struktur folder yang sama:
+1. components/BoothEditor.tsx
+2. app/globals.css
+3. app/api/booth-analyze/route.ts
+
+PENTING: Tambahkan GEMINI_API_KEY di Vercel → Project → Settings → Environment Variables.
+Name: GEMINI_API_KEY
+Value: API key Gemini dari Google AI Studio (jangan masukkan ke file GitHub).
+Environment: Production, Preview, Development.
+Simpan lalu lakukan Redeploy setelah file dan variable ditambahkan.
+
+Fitur ini memakai Gemini untuk menganalisis gambar lalu membangun komponen kotak 3D terpisah di Three.js. Ini bukan rekonstruksi mesh 3D presisi; ukuran dan sisi tersembunyi adalah estimasi.
